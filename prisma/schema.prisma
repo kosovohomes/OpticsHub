@@ -3,12 +3,14 @@
 // Dual Marketplace (B2C + B2B) + Shared Business Identity
 //
 // NOTE ON DATABASE ENGINE
-// The canonical spec targets PostgreSQL. This schema is the
-// SQLite build used for local development / preview. Deviations
-// required by SQLite:
+// The canonical spec targets PostgreSQL. The default build in this file is
+// SQLite for one-command local development / preview; switch provider with
+// `bun run db:use:postgres` (or `db:use:sqlite`) — scripts/prisma-provider.ts.
+// The models are provider-agnostic: both `prisma validate` variants pass.
+// Deviations required by SQLite:
 //   - native @db.Uuid / @db.VarChar / @db.Inet / @db.Date attributes removed
 //   - String[] scalar lists (ShippingZone.cities, Attribute.appliesTo) -> Json
-// See README "Switching to PostgreSQL" for the production schema mapping.
+// See README "Deployment > Vercel" for the production workflow.
 // =====================================================
 
 generator client {

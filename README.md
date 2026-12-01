@@ -169,13 +169,60 @@ Other swap points:
 | `bun run dev` | Dev server on :3000 |
 | `bun run lint` | ESLint |
 | `bun run db:push` / `db:generate` / `db:seed` | Prisma schema push / client / demo seed |
+| `bun run db:use:postgres` / `db:use:sqlite` | Switch `prisma/schema.prisma` provider (then push) |
+| `bun run build` | Production build (used by CI and Vercel) |
+| `bun run build:standalone` | Build + assemble `output: "standalone"` for self-hosting |
 | `bun run smoke` | E2E API smoke test (dev server must be running) |
 
-## Deployment notes
+## Deployment
 
-- `bun run build` produces the standalone Next.js output; run behind a reverse proxy with a persistent volume for `db/` (or switch to PostgreSQL).
-- Set `AUTH_SECRET` in production (any long random string) — sessions are signed with it.
-- The dev-only Next.js overlay is disabled in production builds automatically.
+### Vercel (production)
+
+Vercel's serverless filesystem is ephemeral, so **production requires a hosted
+PostgreSQL database** (Neon, Supabase, Vercel Postgres, RDS, …). The default
+SQLite setup is for local development and preview only. If the database is
+missing or unreachable, every SSR page (they are all `force-dynamic` and query
+Prisma directly) fails with "server-side exception".
+
+**1. Create a hosted Postgres database.** Copy the connection string(s):
+
+- *pooled* endpoint (PgBouncer/Neon pooler) → used by the app on Vercel
+- *direct* endpoint → used one-time below for schema push/seed
+
+**2. Switch the schema provider and migrate the hosted database** (one-time, run locally):
+
+```bash
+bun run db:use:postgres      # rewrites prisma/schema.prisma to provider = "postgresql"
+# use the DIRECT connection string for schema operations:
+DATABASE_URL="postgresql://user:pass@host/db?sslmode=require" bun run db:push
+DATABASE_URL="postgresql://user:pass@host/db?sslmode=require" bun run db:seed   # optional demo data
+```
+
+Commit the provider switch so CI and future deploys stay on PostgreSQL
+(`bun run db:use:sqlite` switches back for local work).
+
+**3. Set environment variables** in Vercel → Project → Settings → Environment Variables:
+
+| Variable | Value |
+| --- | --- |
+| `DATABASE_URL` | pooled Postgres URL, e.g. `postgresql://…?sslmode=require` — for Neon/PgBouncer pooled endpoints append `&pgbouncer=true&connection_limit=1` |
+| `AUTH_SECRET` | long random string (`openssl rand -hex 32`) — sessions are signed with it |
+
+**4. Deploy.** Push to GitHub (Vercel auto-deploys) or redeploy. The build runs
+`next build`; `prisma generate` runs automatically on install via the
+`postinstall` script. Verify the homepage loads — the styled error page shows
+the Next.js `digest` if anything is still missing.
+
+### Self-hosting (standalone output)
+
+```bash
+bun run build:standalone
+NODE_ENV=production bun .next/standalone/server.js   # reverse proxy on :3000
+```
+
+Mount a persistent volume for `db/` (SQLite) — or switch to PostgreSQL as
+above, which is the recommended production path. The dev-only Next.js overlay
+is disabled in production builds automatically.
 
 ## License
 
