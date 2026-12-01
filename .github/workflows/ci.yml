@@ -18,6 +18,12 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      - name: Validate PostgreSQL schema (production default)
+        run: DATABASE_URL="postgresql://demo:demo@localhost:5432/demo" bunx prisma validate
+
+      - name: Switch to SQLite for the CI test run (repo default targets PostgreSQL)
+        run: bun run db:use:sqlite
+
       - name: Prepare database (SQLite)
         run: |
           mkdir -p db

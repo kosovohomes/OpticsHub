@@ -43,6 +43,9 @@ export default function RouteError({
           <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs" dir="ltr">DATABASE_URL</code> (a
           reachable PostgreSQL database) and{' '}
           <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs" dir="ltr">AUTH_SECRET</code> to be set.
+          Once the database is connected, open{' '}
+          <a href="/setup" className="font-medium underline underline-offset-2" dir="ltr">/setup</a>{' '}
+          to initialize the schema (one click).
         </p>
         <div className="mt-4 rounded-lg bg-muted/60 px-3 py-2" dir="ltr">
           <p className="flex items-center justify-center gap-2 text-xs text-muted-foreground">

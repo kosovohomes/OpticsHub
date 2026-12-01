@@ -44,13 +44,20 @@ A working reference implementation of the OpticsHub Jordan PRD v1.1 — a multi-
 
 ## Quick start
 
+The repo's schema defaults to **PostgreSQL** (production / Vercel). For local
+development, switch to SQLite first:
+
 ```bash
 bun install            # or: npm install / pnpm install
 cp .env.example .env   # DATABASE_URL points to ./db/custom.db
+bun run db:use:sqlite  # local dev provider (repo default is PostgreSQL)
 bun run db:push        # create schema
 bun run db:seed        # seed demo data (Jordanian shops, suppliers, orders…)
 bun run dev            # http://localhost:3000
 ```
+
+Alternatively, keep the PostgreSQL provider and point `DATABASE_URL` at any
+hosted Postgres (Neon, Supabase, …) — no provider switch needed.
 
 Lint & type checks:
 
@@ -170,6 +177,7 @@ Other swap points:
 | `bun run lint` | ESLint |
 | `bun run db:push` / `db:generate` / `db:seed` | Prisma schema push / client / demo seed |
 | `bun run db:use:postgres` / `db:use:sqlite` | Switch `prisma/schema.prisma` provider (then push) |
+| `bun scripts/gen-db-ddl.ts` | Regenerate `src/lib/db-ddl.ts` after schema changes |
 | `bun run build` | Production build (used by CI and Vercel) |
 | `bun run build:standalone` | Build + assemble `output: "standalone"` for self-hosting |
 | `bun run smoke` | E2E API smoke test (dev server must be running) |
@@ -179,50 +187,62 @@ Other swap points:
 ### Vercel (production)
 
 Vercel's serverless filesystem is ephemeral, so **production requires a hosted
-PostgreSQL database** (Neon, Supabase, Vercel Postgres, RDS, …). The default
-SQLite setup is for local development and preview only. If the database is
-missing or unreachable, every SSR page (they are all `force-dynamic` and query
-Prisma directly) fails with "server-side exception".
+PostgreSQL database** (Neon, Supabase, Vercel Postgres, RDS, …). The schema in
+this repo defaults to `provider = "postgresql"`; SQLite is a local-dev switch
+(`bun run db:use:sqlite`). If the database is missing or unreachable, every SSR
+page (they are all `force-dynamic` and query Prisma directly) fails with
+"server-side exception" — the app then shows a styled error page linking to
+`/setup`.
 
-**1. Create a hosted Postgres database.** Copy the connection string(s):
+#### Option A — dashboard only (no CLI)
 
-- *pooled* endpoint (PgBouncer/Neon pooler) → used by the app on Vercel
-- *direct* endpoint → used one-time below for schema push/seed
+1. Create a Postgres database in the Vercel dashboard (Storage → Create →
+   Postgres, or a Neon/Supabase instance) and link it to the project — Vercel
+   injects `DATABASE_URL` automatically.
+2. Add the `AUTH_SECRET` environment variable (long random string, e.g.
+   `openssl rand -hex 32`).
+3. Deploy, then open **`https://<your-domain>/setup`** and click
+   **Initialize database** — it creates every table from the Prisma schema and
+   (optionally) loads the demo catalogue. The page refuses to run once data
+   exists, so it cannot damage a live database.
 
-**2. Switch the schema provider and migrate the hosted database** (one-time, run locally):
+#### Option B — CLI (migrate from your machine)
 
 ```bash
-bun run db:use:postgres      # rewrites prisma/schema.prisma to provider = "postgresql"
+bun run db:use:postgres      # ensure provider = "postgresql" (already the repo default)
 # use the DIRECT connection string for schema operations:
 DATABASE_URL="postgresql://user:pass@host/db?sslmode=require" bun run db:push
 DATABASE_URL="postgresql://user:pass@host/db?sslmode=require" bun run db:seed   # optional demo data
 ```
 
-Commit the provider switch so CI and future deploys stay on PostgreSQL
-(`bun run db:use:sqlite` switches back for local work).
-
-**3. Set environment variables** in Vercel → Project → Settings → Environment Variables:
+Then set env vars on Vercel and deploy:
 
 | Variable | Value |
 | --- | --- |
 | `DATABASE_URL` | pooled Postgres URL, e.g. `postgresql://…?sslmode=require` — for Neon/PgBouncer pooled endpoints append `&pgbouncer=true&connection_limit=1` |
-| `AUTH_SECRET` | long random string (`openssl rand -hex 32`) — sessions are signed with it |
+| `AUTH_SECRET` | long random string — sessions are signed with it |
 
-**4. Deploy.** Push to GitHub (Vercel auto-deploys) or redeploy. The build runs
-`next build`; `prisma generate` runs automatically on install via the
-`postinstall` script. Verify the homepage loads — the styled error page shows
-the Next.js `digest` if anything is still missing.
+The build runs `next build`; `prisma generate` runs automatically on install
+via the `postinstall` script.
 
 ### Self-hosting (standalone output)
 
 ```bash
+bun run db:use:sqlite        # or keep PostgreSQL and set DATABASE_URL
 bun run build:standalone
 NODE_ENV=production bun .next/standalone/server.js   # reverse proxy on :3000
 ```
 
-Mount a persistent volume for `db/` (SQLite) — or switch to PostgreSQL as
+Mount a persistent volume for `db/` (SQLite) — or point at PostgreSQL as
 above, which is the recommended production path. The dev-only Next.js overlay
 is disabled in production builds automatically.
+
+### Database bootstrap internals
+
+`/setup` + `/api/setup` execute the generated DDL (`src/lib/db-ddl.ts`) via
+`prisma migrate diff --from-empty`. Regenerate it after schema changes with
+`bun scripts/gen-db-ddl.ts`. The endpoint only initializes an **empty**
+database and returns `409 already_initialized` afterwards.
 
 ## License
 

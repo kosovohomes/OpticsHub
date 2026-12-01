@@ -8,7 +8,9 @@ import { PrismaClient } from '@prisma/client'
 import { hashPassword, generateOrderNumber } from '../src/lib/auth'
 import { resolveWholesalePrice, round3, computeCommission } from '../src/lib/orders'
 
-const db = new PrismaClient()
+// Module-scoped client, injected by seedDemoData() so the seed can be reused
+// from the /setup bootstrap route as well as from the CLI entry below.
+let db: PrismaClient
 
 // ---------- helpers ----------
 
@@ -46,7 +48,8 @@ const DEMO_DOC = `data:text/plain,${encodeURIComponent('OpticsHub Jordan — dem
 
 // ---------- seed ----------
 
-async function main() {
+export async function seedDemoData(client: PrismaClient) {
+  db = client
   console.log('Seeding OpticsHub Jordan…')
 
   // wipe (FK-safe order)
@@ -620,6 +623,10 @@ async function main() {
   console.log('Seed complete:', counts)
 }
 
-main()
-  .catch((e) => { console.error(e); process.exit(1) })
-  .finally(() => db.$disconnect())
+// CLI entry: bun prisma/seed.ts  (also used via `bun run db:seed`)
+if (import.meta.main) {
+  const client = new PrismaClient()
+  seedDemoData(client)
+    .catch((e) => { console.error(e); process.exit(1) })
+    .finally(() => client.$disconnect())
+}
