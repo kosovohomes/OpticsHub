@@ -1,0 +1,692 @@
+// =====================================================
+// OpticsHub Jordan - Prisma Schema v1.1
+// Dual Marketplace (B2C + B2B) + Shared Business Identity
+//
+// NOTE ON DATABASE ENGINE
+// The canonical spec targets PostgreSQL. This schema is the
+// SQLite build used for local development / preview. Deviations
+// required by SQLite:
+//   - native @db.Uuid / @db.VarChar / @db.Inet / @db.Date attributes removed
+//   - String[] scalar lists (ShippingZone.cities, Attribute.appliesTo) -> Json
+// See README "Switching to PostgreSQL" for the production schema mapping.
+// =====================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// =====================================================
+// 1. IDENTITY & MULTI-TENANCY
+// =====================================================
+
+model User {
+  id                String    @id @default(uuid())
+  email             String    @unique
+  phone             String?
+  passwordHash      String?   @map("password_hash")
+  fullName          String    @map("full_name")
+  preferredLanguage String    @default("ar") @map("preferred_language")
+  // platform-level roles: none | admin | support
+  platformRole      String    @default("none") @map("platform_role")
+  isActive          Boolean   @default(true) @map("is_active")
+  lastLoginAt       DateTime? @map("last_login_at")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
+
+  memberships            BusinessMembership[]
+  invitedMemberships     BusinessMembership[]       @relation("InvitedBy")
+  uploadedDocuments      BusinessDocument[]         @relation("UploadedBy")
+  reviewedDocuments      BusinessDocument[]         @relation("ReviewedBy")
+  verificationEvents     BusinessVerificationEvent[]
+  retailOrders           RetailOrder[]
+  createdWholesaleOrders WholesaleOrder[]           @relation("CreatedBy")
+  statusHistoryChanges   WholesaleOrderStatusHistory[]
+  paymentRecords         WholesalePaymentRecord[]
+  reviews                Review[]
+  auditLogs              AuditLog[]
+
+  @@map("users")
+}
+
+model Business {
+  id                 String   @id @default(uuid())
+  slug               String   @unique
+  legalNameAr        String   @map("legal_name_ar")
+  legalNameEn        String   @map("legal_name_en")
+  tradeNameAr        String?  @map("trade_name_ar")
+  tradeNameEn        String?  @map("trade_name_en")
+  descriptionAr      String?  @map("description_ar")
+  descriptionEn      String?  @map("description_en")
+  logoUrl            String?  @map("logo_url")
+  bannerUrl          String?  @map("banner_url")
+  city               String?
+  address            String?
+  latitude           Float?
+  longitude          Float?
+  phone              String?
+  whatsapp           String
+  email              String
+  website            String?
+  cliqAlias          String?  @map("cliq_alias")
+  cliqIban           String?  @map("cliq_iban")
+  bankName           String?  @map("bank_name")
+  bankAccountName    String?  @map("bank_account_name")
+  isVerified         Boolean  @default(false) @map("is_verified")
+  isActive           Boolean  @default(true) @map("is_active")
+  verificationStatus String   @default("pending") @map("verification_status")
+  // Platform-configured variable commission rate (%) applied to B2C sales, snapshotted at order time
+  commissionRate     Float    @default(5) @map("commission_rate")
+  ratingAvg          Float    @default(0) @map("rating_avg")
+  ratingCount        Int      @default(0) @map("rating_count")
+  createdAt          DateTime @default(now()) @map("created_at")
+  updatedAt          DateTime @updatedAt @map("updated_at")
+
+  capabilities            BusinessCapability[]
+  memberships             BusinessMembership[]
+  documents               BusinessDocument[]
+  verificationEvents      BusinessVerificationEvent[]
+  retailListings          RetailListing[]
+  wholesaleOffers         WholesaleOffer[]
+  retailOrders            RetailOrder[]
+  commissionLedger        RetailCommissionLedger[]
+  buyerWholesaleOrders    WholesaleOrder[]         @relation("BuyerBusiness")
+  supplierWholesaleOrders WholesaleOrder[]         @relation("SupplierBusiness")
+  paymentRecords          WholesalePaymentRecord[]
+  shippingZones           ShippingZone[]
+  reviews                 Review[]
+  subscriptions           BusinessSubscription[]
+  auditLogs               AuditLog[]
+
+  @@map("businesses")
+}
+
+model BusinessCapability {
+  id          String   @id @default(uuid())
+  businessId  String   @map("business_id")
+  capability  String // retail_shop | wholesale_supplier
+  isActive    Boolean  @default(true) @map("is_active")
+  activatedAt DateTime @default(now()) @map("activated_at")
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
+  @@unique([businessId, capability])
+  @@map("business_capabilities")
+}
+
+model BusinessMembership {
+  id          String   @id @default(uuid())
+  businessId  String   @map("business_id")
+  userId      String   @map("user_id")
+  role        String // owner | manager | staff
+  permissions Json?
+  isActive    Boolean  @default(true) @map("is_active")
+  invitedById String?  @map("invited_by")
+  joinedAt    DateTime @default(now()) @map("joined_at")
+
+  business  Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  invitedBy User?    @relation("InvitedBy", fields: [invitedById], references: [id])
+
+  @@unique([businessId, userId])
+  @@map("business_memberships")
+}
+
+model BusinessDocument {
+  id           String    @id @default(uuid())
+  businessId   String    @map("business_id")
+  documentType String    @map("document_type")
+  fileUrl      String    @map("file_url")
+  fileName     String?   @map("file_name")
+  uploadedById String?   @map("uploaded_by")
+  status       String    @default("pending")
+  reviewedById String?   @map("reviewed_by")
+  reviewedAt   DateTime? @map("reviewed_at")
+  notes        String?
+  createdAt    DateTime  @default(now()) @map("created_at")
+
+  business   Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  uploadedBy User?    @relation("UploadedBy", fields: [uploadedById], references: [id])
+  reviewedBy User?    @relation("ReviewedBy", fields: [reviewedById], references: [id])
+
+  @@map("business_documents")
+}
+
+model BusinessVerificationEvent {
+  id          String   @id @default(uuid())
+  businessId  String   @map("business_id")
+  eventType   String   @map("event_type")
+  fromStatus  String?  @map("from_status")
+  toStatus    String?  @map("to_status")
+  performedBy String?  @map("performed_by")
+  notes       String?
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  business  Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  performer User?    @relation(fields: [performedBy], references: [id])
+
+  @@map("business_verification_events")
+}
+
+// =====================================================
+// 2. PRODUCT MASTER + COMMERCIAL LISTINGS
+// =====================================================
+
+model Brand {
+  id       String  @id @default(uuid())
+  name     String  @unique
+  slug     String  @unique
+  logoUrl  String? @map("logo_url")
+  isActive Boolean @default(true) @map("is_active")
+
+  productMasters ProductMaster[]
+
+  @@map("brands")
+}
+
+model Category {
+  id        String  @id @default(uuid())
+  parentId  String? @map("parent_id")
+  slug      String  @unique
+  nameAr    String  @map("name_ar")
+  nameEn    String  @map("name_en")
+  imageUrl  String? @map("image_url")
+  sortOrder Int     @default(0) @map("sort_order")
+  isActive  Boolean @default(true) @map("is_active")
+
+  parent         Category?  @relation("CategoryHierarchy", fields: [parentId], references: [id])
+  children       Category[] @relation("CategoryHierarchy")
+  productMasters ProductMaster[]
+
+  @@map("categories")
+}
+
+model ProductMaster {
+  id            String   @id @default(uuid())
+  brandId       String?  @map("brand_id")
+  categoryId    String?  @map("category_id")
+  modelCode     String?  @map("model_code")
+  nameAr        String   @map("name_ar")
+  nameEn        String   @map("name_en")
+  descriptionAr String?  @map("description_ar")
+  descriptionEn String?  @map("description_en")
+  isActive      Boolean  @default(true) @map("is_active")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  brand           Brand?                        @relation(fields: [brandId], references: [id])
+  category        Category?                     @relation(fields: [categoryId], references: [id])
+  images          ProductMasterImage[]
+  attributeValues ProductMasterAttributeValue[]
+  retailListings  RetailListing[]
+  wholesaleOffers WholesaleOffer[]
+
+  @@map("product_masters")
+}
+
+model ProductMasterImage {
+  id              String  @id @default(uuid())
+  productMasterId String  @map("product_master_id")
+  url             String
+  altText         String? @map("alt_text")
+  sortOrder       Int     @default(0) @map("sort_order")
+  isPrimary       Boolean @default(false) @map("is_primary")
+
+  productMaster ProductMaster @relation(fields: [productMasterId], references: [id], onDelete: Cascade)
+
+  @@map("product_master_images")
+}
+
+model RetailListing {
+  id                  String   @id @default(uuid())
+  businessId          String   @map("business_id")
+  productMasterId     String   @map("product_master_id")
+  sku                 String?
+  retailPrice         Float    @map("retail_price")
+  compareAtPrice      Float?   @map("compare_at_price")
+  stockQuantity       Int      @default(0) @map("stock_quantity")
+  isActive            Boolean  @default(true) @map("is_active")
+  isFeatured          Boolean  @default(false) @map("is_featured")
+  shopSpecificTitleAr String?  @map("shop_specific_title_ar")
+  shopSpecificTitleEn String?  @map("shop_specific_title_en")
+  shopSpecificDescAr  String?  @map("shop_specific_desc_ar")
+  shopSpecificDescEn  String?  @map("shop_specific_desc_en")
+  viewCount           Int      @default(0) @map("view_count")
+  soldCount           Int      @default(0) @map("sold_count")
+  createdAt           DateTime @default(now()) @map("created_at")
+  updatedAt           DateTime @updatedAt @map("updated_at")
+
+  business      Business             @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  productMaster ProductMaster        @relation(fields: [productMasterId], references: [id])
+  images        RetailListingImage[]
+  variants      RetailVariant[]
+  orderItems    RetailOrderItem[]
+  reviews       Review[]
+
+  @@index([businessId])
+  @@index([productMasterId])
+  @@map("retail_listings")
+}
+
+model RetailListingImage {
+  id              String  @id @default(uuid())
+  retailListingId String  @map("retail_listing_id")
+  url             String
+  sortOrder       Int     @default(0) @map("sort_order")
+  isPrimary       Boolean @default(false) @map("is_primary")
+
+  retailListing RetailListing @relation(fields: [retailListingId], references: [id], onDelete: Cascade)
+
+  @@map("retail_listing_images")
+}
+
+model WholesaleOffer {
+  id                 String    @id @default(uuid())
+  businessId         String    @map("business_id")
+  productMasterId    String    @map("product_master_id")
+  sku                String?
+  baseWholesalePrice Float     @map("base_wholesale_price")
+  currency           String    @default("JOD")
+  minOrderQuantity   Int       @default(1) @map("min_order_quantity")
+  quantityIncrement  Int       @default(1) @map("quantity_increment")
+  stockQuantity      Int?      @map("stock_quantity")
+  isActive           Boolean   @default(true) @map("is_active")
+  availableFrom      DateTime? @map("available_from")
+  availableUntil     DateTime? @map("available_until")
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
+
+  business      Business              @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  productMaster ProductMaster         @relation(fields: [productMasterId], references: [id])
+  priceTiers    WholesalePriceTier[]
+  orderItems    WholesaleOrderItem[]
+
+  @@index([businessId])
+  @@index([productMasterId])
+  @@map("wholesale_offers")
+}
+
+model WholesalePriceTier {
+  id               String  @id @default(uuid())
+  wholesaleOfferId String  @map("wholesale_offer_id")
+  minQuantity      Int     @map("min_quantity")
+  maxQuantity      Int?    @map("max_quantity")
+  unitPrice        Float   @map("unit_price")
+  sortOrder        Int     @default(0) @map("sort_order")
+
+  wholesaleOffer WholesaleOffer @relation(fields: [wholesaleOfferId], references: [id], onDelete: Cascade)
+
+  @@map("wholesale_price_tiers")
+}
+
+// =====================================================
+// 3. OPTICAL ATTRIBUTES
+// =====================================================
+
+model AttributeGroup {
+  id        String  @id @default(uuid())
+  code      String  @unique
+  nameAr    String  @map("name_ar")
+  nameEn    String  @map("name_en")
+  sortOrder Int     @default(0) @map("sort_order")
+  isActive  Boolean @default(true) @map("is_active")
+
+  attributes Attribute[]
+
+  @@map("attribute_groups")
+}
+
+model Attribute {
+  id             String  @id @default(uuid())
+  groupId        String? @map("group_id")
+  code           String  @unique
+  nameAr         String  @map("name_ar")
+  nameEn         String  @map("name_en")
+  dataType       String  @map("data_type") // text | number | boolean | option
+  unit           String?
+  isFilterable   Boolean @default(true) @map("is_filterable")
+  isRequired     Boolean @default(false) @map("is_required")
+  isVariantLevel Boolean @default(false) @map("is_variant_level")
+  // which product types this applies to (Json array of slugs, e.g. ["sunglasses","frames"])
+  appliesTo      Json?   @map("applies_to")
+  sortOrder      Int     @default(0) @map("sort_order")
+  validationRules Json?  @map("validation_rules")
+  isActive       Boolean @default(true) @map("is_active")
+
+  group               AttributeGroup?               @relation(fields: [groupId], references: [id])
+  options             AttributeOption[]
+  productMasterValues ProductMasterAttributeValue[]
+  retailVariantValues RetailVariantAttributeValue[]
+
+  @@map("attributes")
+}
+
+model AttributeOption {
+  id          String  @id @default(uuid())
+  attributeId String  @map("attribute_id")
+  value       String
+  labelAr     String  @map("label_ar")
+  labelEn     String  @map("label_en")
+  sortOrder   Int     @default(0) @map("sort_order")
+  isActive    Boolean @default(true) @map("is_active")
+
+  attribute            Attribute                     @relation(fields: [attributeId], references: [id], onDelete: Cascade)
+  productMasterValues  ProductMasterAttributeValue[]
+  retailVariantValues  RetailVariantAttributeValue[]
+
+  @@unique([attributeId, value])
+  @@map("attribute_options")
+}
+
+model ProductMasterAttributeValue {
+  id              String   @id @default(uuid())
+  productMasterId String   @map("product_master_id")
+  attributeId     String   @map("attribute_id")
+  valueText       String?  @map("value_text")
+  valueNumber     Float?   @map("value_number")
+  valueBoolean    Boolean? @map("value_boolean")
+  optionId        String?  @map("option_id")
+
+  productMaster ProductMaster    @relation(fields: [productMasterId], references: [id], onDelete: Cascade)
+  attribute     Attribute        @relation(fields: [attributeId], references: [id])
+  option        AttributeOption? @relation(fields: [optionId], references: [id])
+
+  @@unique([productMasterId, attributeId])
+  @@map("product_master_attribute_values")
+}
+
+model RetailVariant {
+  id              String  @id @default(uuid())
+  retailListingId String  @map("retail_listing_id")
+  sku             String?
+  name            String?
+  price           Float?
+  stockQuantity   Int     @default(0) @map("stock_quantity")
+  isActive        Boolean @default(true) @map("is_active")
+
+  retailListing   RetailListing                 @relation(fields: [retailListingId], references: [id], onDelete: Cascade)
+  attributeValues RetailVariantAttributeValue[]
+  orderItems      RetailOrderItem[]
+
+  @@map("retail_variants")
+}
+
+model RetailVariantAttributeValue {
+  id              String   @id @default(uuid())
+  retailVariantId String   @map("retail_variant_id")
+  attributeId     String   @map("attribute_id")
+  valueText       String?  @map("value_text")
+  valueNumber     Float?   @map("value_number")
+  valueBoolean    Boolean? @map("value_boolean")
+  optionId        String?  @map("option_id")
+
+  retailVariant RetailVariant    @relation(fields: [retailVariantId], references: [id], onDelete: Cascade)
+  attribute     Attribute        @relation(fields: [attributeId], references: [id])
+  option        AttributeOption? @relation(fields: [optionId], references: [id])
+
+  @@unique([retailVariantId, attributeId])
+  @@map("retail_variant_attribute_values")
+}
+
+// =====================================================
+// 4. RETAIL ORDERS + COMMISSION
+// =====================================================
+
+model RetailOrder {
+  id               String    @id @default(uuid())
+  orderNumber      String    @unique @map("order_number")
+  businessId       String    @map("business_id")
+  customerId       String?   @map("customer_id")
+  customerName     String    @map("customer_name")
+  customerPhone    String    @map("customer_phone")
+  customerEmail    String?   @map("customer_email")
+  customerCity     String?   @map("customer_city")
+  customerAddress  String    @map("customer_address")
+  status           String    @default("pending")
+  paymentMethod    String    @map("payment_method") // cod | cliq | bank_transfer
+  paymentStatus    String    @default("pending") @map("payment_status")
+  subtotal         Float
+  shippingCost     Float     @default(0) @map("shipping_cost")
+  discountAmount   Float     @default(0) @map("discount_amount")
+  totalAmount      Float     @map("total_amount")
+  commissionRate   Float     @map("commission_rate")
+  commissionAmount Float     @map("commission_amount")
+  notes            String?
+  trackingNumber   String?   @map("tracking_number")
+  shippedAt        DateTime? @map("shipped_at")
+  deliveredAt      DateTime? @map("delivered_at")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  business         Business                 @relation(fields: [businessId], references: [id])
+  customer         User?                    @relation(fields: [customerId], references: [id])
+  items            RetailOrderItem[]
+  commissionLedger RetailCommissionLedger[]
+  reviews          Review[]
+
+  @@index([businessId])
+  @@index([customerId])
+  @@map("retail_orders")
+}
+
+model RetailOrderItem {
+  id                  String  @id @default(uuid())
+  retailOrderId       String  @map("retail_order_id")
+  retailListingId     String  @map("retail_listing_id")
+  retailVariantId     String? @map("retail_variant_id")
+  productNameSnapshot String  @map("product_name_snapshot")
+  skuSnapshot         String? @map("sku_snapshot")
+  quantity            Int
+  unitPrice           Float   @map("unit_price")
+  totalPrice          Float   @map("total_price")
+  attributesSnapshot  Json?   @map("attributes_snapshot")
+
+  retailOrder   RetailOrder    @relation(fields: [retailOrderId], references: [id], onDelete: Cascade)
+  retailListing RetailListing  @relation(fields: [retailListingId], references: [id])
+  retailVariant RetailVariant? @relation(fields: [retailVariantId], references: [id])
+
+  @@map("retail_order_items")
+}
+
+model RetailCommissionLedger {
+  id               String   @id @default(uuid())
+  businessId       String   @map("business_id")
+  retailOrderId    String   @map("retail_order_id")
+  orderTotal       Float    @map("order_total")
+  commissionRate   Float    @map("commission_rate")
+  commissionAmount Float    @map("commission_amount")
+  status           String   @default("pending") // pending | settled
+  periodMonth      DateTime? @map("period_month")
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  business    Business    @relation(fields: [businessId], references: [id])
+  retailOrder RetailOrder @relation(fields: [retailOrderId], references: [id])
+
+  @@map("retail_commission_ledger")
+}
+
+// =====================================================
+// 5. WHOLESALE ORDERS + OFFLINE PAYMENTS
+// =====================================================
+
+model WholesaleOrder {
+  id                 String    @id @default(uuid())
+  orderNumber        String    @unique @map("order_number")
+  buyerBusinessId    String    @map("buyer_business_id")
+  supplierBusinessId String    @map("supplier_business_id")
+  status             String    @default("pending_supplier_confirmation")
+  currency           String    @default("JOD")
+  subtotal           Float
+  shippingCost       Float     @default(0) @map("shipping_cost")
+  discountAmount     Float     @default(0) @map("discount_amount")
+  totalAmount        Float     @map("total_amount")
+  paymentArrangement String?   @map("payment_arrangement")
+  paymentStatus      String    @default("unpaid") @map("payment_status") // unpaid | partially_paid | paid | disputed
+  notes              String?
+  rejectionReason    String?   @map("rejection_reason")
+  confirmedAt        DateTime? @map("confirmed_at")
+  dispatchedAt       DateTime? @map("dispatched_at")
+  deliveredAt        DateTime? @map("delivered_at")
+  completedAt        DateTime? @map("completed_at")
+  createdById        String?   @map("created_by")
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
+
+  buyerBusiness    Business                      @relation("BuyerBusiness", fields: [buyerBusinessId], references: [id])
+  supplierBusiness Business                      @relation("SupplierBusiness", fields: [supplierBusinessId], references: [id])
+  createdBy        User?                         @relation("CreatedBy", fields: [createdById], references: [id])
+  items            WholesaleOrderItem[]
+  statusHistory    WholesaleOrderStatusHistory[]
+  paymentRecords   WholesalePaymentRecord[]
+
+  @@index([buyerBusinessId])
+  @@index([supplierBusinessId])
+  @@map("wholesale_orders")
+}
+
+model WholesaleOrderItem {
+  id                  String  @id @default(uuid())
+  wholesaleOrderId    String  @map("wholesale_order_id")
+  wholesaleOfferId    String  @map("wholesale_offer_id")
+  productNameSnapshot String  @map("product_name_snapshot")
+  skuSnapshot         String? @map("sku_snapshot")
+  quantity            Int
+  unitPrice           Float   @map("unit_price")
+  appliedTierMinQty   Int?    @map("applied_tier_min_qty")
+  lineTotal           Float   @map("line_total")
+  attributesSnapshot  Json?   @map("attributes_snapshot")
+
+  wholesaleOrder WholesaleOrder @relation(fields: [wholesaleOrderId], references: [id], onDelete: Cascade)
+  wholesaleOffer WholesaleOffer @relation(fields: [wholesaleOfferId], references: [id])
+
+  @@map("wholesale_order_items")
+}
+
+model WholesaleOrderStatusHistory {
+  id               String   @id @default(uuid())
+  wholesaleOrderId String   @map("wholesale_order_id")
+  fromStatus       String?  @map("from_status")
+  toStatus         String   @map("to_status")
+  changedById      String?  @map("changed_by")
+  notes            String?
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  wholesaleOrder WholesaleOrder @relation(fields: [wholesaleOrderId], references: [id], onDelete: Cascade)
+  changedBy      User?          @relation(fields: [changedById], references: [id])
+
+  @@map("wholesale_order_status_history")
+}
+
+model WholesalePaymentRecord {
+  id                    String   @id @default(uuid())
+  wholesaleOrderId      String   @map("wholesale_order_id")
+  amount                Float
+  paymentMethod         String?  @map("payment_method")
+  paymentReference      String?  @map("payment_reference")
+  status                String // partial | full | disputed
+  recordedByBusinessId  String   @map("recorded_by_business_id")
+  recordedByUserId      String?  @map("recorded_by_user_id")
+  evidenceUrl           String?  @map("evidence_url")
+  notes                 String?
+  recordedAt            DateTime @default(now()) @map("recorded_at")
+
+  wholesaleOrder     WholesaleOrder @relation(fields: [wholesaleOrderId], references: [id], onDelete: Cascade)
+  recordedByBusiness Business       @relation(fields: [recordedByBusinessId], references: [id])
+  recordedByUser     User?          @relation(fields: [recordedByUserId], references: [id])
+
+  @@map("wholesale_payment_records")
+}
+
+// =====================================================
+// 6. SUPPORTING TABLES
+// =====================================================
+
+model ShippingZone {
+  id               String  @id @default(uuid())
+  businessId       String  @map("business_id")
+  name             String
+  // Json array of city names
+  cities           Json
+  price            Float
+  estimatedDaysMin Int?    @map("estimated_days_min")
+  estimatedDaysMax Int?    @map("estimated_days_max")
+
+  business Business @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
+  @@map("shipping_zones")
+}
+
+model Review {
+  id                 String   @id @default(uuid())
+  retailListingId    String?  @map("retail_listing_id")
+  businessId         String   @map("business_id")
+  retailOrderId      String?  @map("retail_order_id")
+  customerId         String?  @map("customer_id")
+  rating             Int
+  title              String?
+  comment            String?
+  isVerifiedPurchase Boolean  @default(false) @map("is_verified_purchase")
+  isApproved         Boolean  @default(false) @map("is_approved")
+  createdAt          DateTime @default(now()) @map("created_at")
+
+  retailListing RetailListing? @relation(fields: [retailListingId], references: [id])
+  business      Business       @relation(fields: [businessId], references: [id])
+  retailOrder   RetailOrder?   @relation(fields: [retailOrderId], references: [id])
+  customer      User?          @relation(fields: [customerId], references: [id])
+
+  @@map("reviews")
+}
+
+model SubscriptionPlan {
+  id           String   @id @default(uuid())
+  code         String   @unique
+  nameAr       String   @map("name_ar")
+  nameEn       String   @map("name_en")
+  priceMonthly Float?   @map("price_monthly")
+  priceYearly  Float?   @map("price_yearly")
+  features     Json?
+  isActive     Boolean  @default(true) @map("is_active")
+
+  subscriptions BusinessSubscription[]
+
+  @@map("subscription_plans")
+}
+
+model BusinessSubscription {
+  id         String    @id @default(uuid())
+  businessId String    @map("business_id")
+  planId     String    @map("plan_id")
+  status     String    @default("active")
+  startsAt   DateTime  @map("starts_at")
+  endsAt     DateTime? @map("ends_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
+
+  business Business         @relation(fields: [businessId], references: [id])
+  plan     SubscriptionPlan @relation(fields: [planId], references: [id])
+
+  @@map("business_subscriptions")
+}
+
+model AuditLog {
+  id              String   @id @default(uuid())
+  actorUserId     String?  @map("actor_user_id")
+  actorBusinessId String?  @map("actor_business_id")
+  action          String
+  entityType      String?  @map("entity_type")
+  entityId        String?  @map("entity_id")
+  oldValues       Json?    @map("old_values")
+  newValues       Json?    @map("new_values")
+  ipAddress       String?  @map("ip_address")
+  userAgent       String?  @map("user_agent")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  actorUser     User?     @relation(fields: [actorUserId], references: [id])
+  actorBusiness Business? @relation(fields: [actorBusinessId], references: [id])
+
+  @@index([createdAt])
+  @@map("audit_logs")
+}
