@@ -3,7 +3,10 @@
  * Exercises auth, tenancy isolation, checkout, commission snapshot,
  * wholesale gating, MOQ/tier validation, order lifecycle, offline payments
  * and admin verification against the running dev server.
+ * Idempotent: safe to re-run against a previously seeded/smoked database.
  */
+import { PrismaClient } from '@prisma/client'
+
 const BASE = 'http://localhost:3000'
 
 let failures = 0
@@ -175,6 +178,11 @@ async function main() {
   console.log('- 11. Reviews -')
   r = await ammanOwner.call(`/api/retail-orders/${pendingOrder.id}`, { method: 'PATCH', body: JSON.stringify({ status: 'delivered' }) })
   assert(r.status === 200, 'delivered')
+  // Idempotency: remove any review left by a previous smoke run so the
+  // unique-review-per-listing constraint does not fail re-runs.
+  const dbx = new PrismaClient()
+  await dbx.review.deleteMany({ where: { customer: { email: 'customer@opticshub.jo' }, retailListingId: ammanItem.id } })
+  await dbx.$disconnect()
   r = await customer.call('/api/reviews', { method: 'POST', body: JSON.stringify({ retailListingId: ammanItem.id, businessId: ammanItem.shop.id, rating: 5, title: 'Smoke test', comment: 'Great' }) })
   assert(r.status === 200 && r.json.isVerifiedPurchase === true && r.json.isApproved === true, 'verified purchase review auto-approved', r.json)
 
